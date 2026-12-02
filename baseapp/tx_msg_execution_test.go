@@ -2,6 +2,7 @@ package baseapp_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	abci "github.com/cometbft/cometbft/abci/types"
@@ -69,6 +70,42 @@ func TestTxMsgExecutionScope(t *testing.T) {
 					require.False(t, ok, "retained contexts must not retain authority")
 				}
 			}
+		})
+	}
+}
+
+// A handler that never consumes its scope must still lose it on every exit.
+func TestTxMsgExecutionScopeRevocation(t *testing.T) {
+	for _, exit := range []string{"return", "error", "panic"} {
+		t.Run(exit, func(t *testing.T) {
+			suite := NewBaseAppSuite(t)
+			var retained sdk.Context
+			var request sdk.Msg
+			server := mockCounterServer{incrementCounterFn: func(goCtx context.Context, msg *baseapptestutil.MsgCounter) (*baseapptestutil.MsgCreateCounterResponse, error) {
+				retained, request = sdk.UnwrapSDKContext(goCtx), msg
+				switch exit {
+				case "error":
+					return nil, errors.New("handler failed")
+				case "panic":
+					panic("handler panicked")
+				}
+				return &baseapptestutil.MsgCreateCounterResponse{}, nil
+			}}
+			baseapptestutil.RegisterCounterServer(suite.baseApp.MsgServiceRouter(), server)
+			_, err := suite.baseApp.InitChain(&abci.RequestInitChain{ConsensusParams: &cmtproto.ConsensusParams{}})
+			require.NoError(t, err)
+			tx := newTxCounter(t, suite.txConfig, 0, 0)
+			bz, err := suite.txConfig.TxEncoder()(tx)
+			require.NoError(t, err)
+			_, _, err = suite.baseApp.Simulate(bz)
+			if exit == "return" {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+			require.NotNil(t, request, "the real handler must have run")
+			_, ok := baseapp.ConsumeTxMsgExecution(retained, request)
+			require.False(t, ok, "an unconsumed scope must expire on every exit")
 		})
 	}
 }
