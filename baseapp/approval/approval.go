@@ -8,7 +8,7 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
-type receiptType struct{ identity byte }
+type receiptType struct{ _ byte }
 
 // Issuer can issue receipts for one opaque receipt type. Keep it with the
 // decorator that performs that check; share its Verifier with message servers.
@@ -114,7 +114,7 @@ func RunMsg(ctx sdk.Context, msg sdk.Msg, index int, handler func(sdk.Context, s
 	if s != nil {
 		if parent != nil {
 			parent.mu.Lock()
-			inherited := parent.approval == s
+			inherited := parent.approval == s || !parent.active
 			parent.mu.Unlock()
 			if inherited {
 				s = nil

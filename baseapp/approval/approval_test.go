@@ -33,6 +33,11 @@ func TestMultipleReceiptTypes(t *testing.T) {
 	ctx := sdk.Context{}.WithContext(context.Background())
 	for _, both := range []bool{false, true} {
 		handler := approval.DecorateAnteHandler(func(ctx sdk.Context, tx sdk.Tx, _ bool) (sdk.Context, error) {
+			copy := *msg
+			require.False(t, a.Issue(ctx, &copy, 0))
+			require.False(t, a.Issue(ctx, msg, -1))
+			require.False(t, a.Issue(ctx, msg, 1))
+			require.False(t, new(approval.Issuer).Issue(ctx, msg, 0))
 			require.True(t, a.Issue(ctx, msg, 0))
 			if both {
 				require.True(t, b.Issue(ctx, msg, 0))
@@ -48,6 +53,7 @@ func TestMultipleReceiptTypes(t *testing.T) {
 			require.False(t, approval.Require(ctx, &copy, va))
 			require.False(t, approval.Require(ctx, req, unrelated))
 			require.False(t, approval.Require(ctx, req, va, nil))
+			require.False(t, approval.Require(ctx, req, new(approval.Verifier)))
 			require.Equal(t, both, approval.Require(ctx, req, va, vb))
 			if !both {
 				require.True(t, approval.Require(ctx, req, va), "failure must consume none")
@@ -59,18 +65,26 @@ func TestMultipleReceiptTypes(t *testing.T) {
 	}
 }
 
+type admissionCheck func(sdk.Context, sdk.Tx, bool) (sdk.Context, error)
+
+func (check admissionCheck) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
+	ctx, err := check(ctx, tx, simulate)
+	if err != nil {
+		return ctx, err
+	}
+	return next(ctx, tx, simulate)
+}
+
 func TestNestedScopesShareTypesButRequireFreshReceipts(t *testing.T) {
 	issuer, verifier := approval.NewReceiptType()
 	msg := &baseapptestutil.MsgCounter{}
 	tx := makeTx(t, msg, msg)
 	checks := 0
-	ante := approval.DecorateAnteHandler(func(ctx sdk.Context, tx sdk.Tx, _ bool) (sdk.Context, error) {
+	shared := issuer.Decorate(admissionCheck(func(ctx sdk.Context, tx sdk.Tx, _ bool) (sdk.Context, error) {
 		checks++
-		for i, msg := range tx.GetMsgs() {
-			require.True(t, issuer.Issue(ctx, msg, i))
-		}
 		return ctx, nil
-	})
+	}), nil)
+	ante := approval.DecorateAnteHandler(sdk.ChainAnteDecorators(shared))
 	parent, err := ante(sdk.Context{}.WithContext(context.Background()), tx, false)
 	require.NoError(t, err)
 	_, err = approval.RunMsg(parent, msg, 0, func(ctx sdk.Context, req sdk.Msg) (*sdk.Result, error) {
