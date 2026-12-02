@@ -7,6 +7,7 @@ type Dispatch func(sdk.Context, sdk.Msg, int) (*sdk.Result, error)
 
 // RunMsgs runs ante in a fresh approval scope, then dispatches each occurrence
 // in the returned context. A nil dispatch performs ante only (e.g. CheckTx).
+// All unused approvals expire when the loop returns or panics.
 // Store branches, committing ante separately from messages, gas, authentication,
 // result/event aggregation, and error presentation remain the caller's policy.
 func RunMsgs(ctx sdk.Context, tx sdk.Tx, simulate bool, ante sdk.AnteHandler, dispatch Dispatch) (sdk.Context, []*sdk.Result, error) {
@@ -15,7 +16,29 @@ func RunMsgs(ctx sdk.Context, tx sdk.Tx, simulate bool, ante sdk.AnteHandler, di
 	}
 	// Snapshot the occurrences before ante, just like the approval scope itself.
 	msgs := append([]sdk.Msg(nil), tx.GetMsgs()...)
-	checkedCtx, err := DecorateAnteHandler(ante)(ctx, tx, simulate)
+	var owned *scope
+	var checkedCtx sdk.Context
+	defer func() {
+		closeApproval := func(s *scope) {
+			if s != nil {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				s.issuing, s.sealed = false, false
+			}
+		}
+		closeApproval(owned)
+		// Accommodate an already-decorated antehandler returning its own scope.
+		if checkedCtx.Context() != nil {
+			if returned := currentScope(checkedCtx); returned != owned {
+				closeApproval(returned)
+			}
+		}
+	}()
+	var err error
+	checkedCtx, err = DecorateAnteHandler(func(ctx sdk.Context, tx sdk.Tx, simulate bool) (sdk.Context, error) {
+		owned = currentScope(ctx)
+		return ante(ctx, tx, simulate)
+	})(ctx, tx, simulate)
 	if err != nil || dispatch == nil {
 		return checkedCtx, nil, err
 	}
