@@ -16,6 +16,7 @@ import (
 	storetypes "cosmossdk.io/store/types"
 
 	"github.com/cosmos/cosmos-sdk/baseapp"
+	"github.com/cosmos/cosmos-sdk/baseapp/approval"
 	"github.com/cosmos/cosmos-sdk/codec"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	"github.com/cosmos/cosmos-sdk/runtime"
@@ -35,6 +36,7 @@ type Keeper struct {
 	router       baseapp.MessageRouter
 	authKeeper   authz.AccountKeeper
 	bankKeeper   authz.BankKeeper
+	anteHandler  sdk.AnteHandler
 }
 
 // NewKeeper constructs a message authorization Keeper
@@ -107,7 +109,7 @@ func (k Keeper) DispatchActions(ctx context.Context, grantee sdk.AccAddress, msg
 	now := sdkCtx.BlockTime()
 
 	for i, msg := range msgs {
-		signers, _, err := k.cdc.GetMsgV1Signers(msg)
+		signers, msgV2, err := k.cdc.GetMsgV1Signers(msg)
 		if err != nil {
 			return nil, err
 		}
@@ -123,7 +125,7 @@ func (k Keeper) DispatchActions(ctx context.Context, grantee sdk.AccAddress, msg
 		if !bytes.Equal(granter, grantee) {
 			skey := grantStoreKey(grantee, granter, sdk.MsgTypeURL(msg))
 
-			grant, found := k.getGrant(ctx, skey)
+			grant, found := k.getGrant(sdkCtx, skey)
 			if !found {
 				return nil, errorsmod.Wrapf(authz.ErrNoAuthorizationFound,
 					"failed to get grant with given granter: %s, grantee: %s & msgType: %s ", sdk.AccAddress(granter), grantee, sdk.MsgTypeURL(msg))
@@ -144,9 +146,9 @@ func (k Keeper) DispatchActions(ctx context.Context, grantee sdk.AccAddress, msg
 			}
 
 			if resp.Delete {
-				err = k.DeleteGrant(ctx, grantee, granter, sdk.MsgTypeURL(msg))
+				err = k.DeleteGrant(sdkCtx, grantee, granter, sdk.MsgTypeURL(msg))
 			} else if resp.Updated != nil {
-				err = k.update(ctx, grantee, granter, resp.Updated)
+				err = k.update(sdkCtx, grantee, granter, resp.Updated)
 			}
 			if err != nil {
 				return nil, err
@@ -162,11 +164,19 @@ func (k Keeper) DispatchActions(ctx context.Context, grantee sdk.AccAddress, msg
 			return nil, sdkerrors.ErrUnknownRequest.Wrapf("unrecognized message route: %s", sdk.MsgTypeURL(msg))
 		}
 
-		msgResp, err := handler(sdkCtx, msg)
+		// Preserve grant-before-admission ordering and inter-message grant
+		// dependencies. Each authorized constituent gets fresh admission;
+		// inherited outer budgets remain shared across these scopes.
+		checkedCtx, msgResults, err := approval.RunMsgs(sdkCtx, messageTx{msg: msg, msgV2: msgV2},
+			sdkCtx.ExecMode() == sdk.ExecModeSimulate, k.anteHandler,
+			func(ctx sdk.Context, msg sdk.Msg, _ int) (*sdk.Result, error) { return handler(ctx, msg) },
+		)
 		if err != nil {
 			return nil, errorsmod.Wrapf(err, "failed to execute message; message %v", msg)
 		}
 
+		sdkCtx = checkedCtx
+		msgResp := msgResults[0]
 		results[i] = msgResp.Data
 
 		// emit the events from the dispatched actions
