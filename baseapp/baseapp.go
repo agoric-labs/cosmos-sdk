@@ -25,6 +25,7 @@ import (
 	"cosmossdk.io/store/snapshots"
 	storetypes "cosmossdk.io/store/types"
 
+	"github.com/cosmos/cosmos-sdk/baseapp/approval"
 	"github.com/cosmos/cosmos-sdk/baseapp/oe"
 	"github.com/cosmos/cosmos-sdk/codec"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
@@ -925,77 +926,84 @@ func (app *BaseApp) runTx(mode execMode, txBytes []byte, tx sdk.Tx) (gInfo sdk.G
 		}
 	}
 
-	if app.anteHandler != nil {
-		var (
-			anteCtx sdk.Context
-			msCache storetypes.CacheMultiStore
-		)
+	var runMsgCtx sdk.Context
+	var msCache storetypes.CacheMultiStore
+	prepared := false
+	// The shared loop owns the approval scope. This callback retains BaseApp's
+	// separate ante commit, mempool processing, and message store branch.
+	runAnte := func(scopedCtx sdk.Context, tx sdk.Tx, simulate bool) (sdk.Context, error) {
+		ctx = scopedCtx
+		if app.anteHandler != nil {
+			var (
+				anteCtx sdk.Context
+				msCache storetypes.CacheMultiStore
+			)
 
-		// Branch context before AnteHandler call in case it aborts.
-		// This is required for both CheckTx and DeliverTx.
-		// Ref: https://github.com/cosmos/cosmos-sdk/issues/2772
-		//
-		// NOTE: Alternatively, we could require that AnteHandler ensures that
-		// writes do not happen if aborted/failed.  This may have some
-		// performance benefits, but it'll be more difficult to get right.
-		anteCtx, msCache = app.cacheTxContext(ctx, txBytes)
-		anteCtx = anteCtx.WithEventManager(sdk.NewEventManager())
-		newCtx, err := app.anteHandler(anteCtx, tx, mode == execModeSimulate)
-
-		if !newCtx.IsZero() {
-			// At this point, newCtx.MultiStore() is a store branch, or something else
-			// replaced by the AnteHandler. We want the original multistore.
+			// Branch context before AnteHandler call in case it aborts.
+			// This is required for both CheckTx and DeliverTx.
+			// Ref: https://github.com/cosmos/cosmos-sdk/issues/2772
 			//
-			// Also, in the case of the tx aborting, we need to track gas consumed via
-			// the instantiated gas meter in the AnteHandler, so we update the context
-			// prior to returning.
-			ctx = newCtx.WithMultiStore(ms)
-		}
+			// NOTE: Alternatively, we could require that AnteHandler ensures that
+			// writes do not happen if aborted/failed.  This may have some
+			// performance benefits, but it'll be more difficult to get right.
+			anteCtx, msCache = app.cacheTxContext(ctx, txBytes)
+			anteCtx = anteCtx.WithEventManager(sdk.NewEventManager())
+			newCtx, err := app.anteHandler(anteCtx, tx, simulate)
 
-		events := ctx.EventManager().Events()
-
-		// GasMeter expected to be set in AnteHandler
-		gasWanted = ctx.GasMeter().Limit()
-
-		if err != nil {
-			if mode == execModeReCheck {
-				// if the ante handler fails on recheck, we want to remove the tx from the mempool
-				if mempoolErr := app.mempool.Remove(tx); mempoolErr != nil {
-					return gInfo, nil, anteEvents, errors.Join(err, mempoolErr)
-				}
+			if !newCtx.IsZero() {
+				// At this point, newCtx.MultiStore() is a store branch, or something else
+				// replaced by the AnteHandler. We want the original multistore.
+				//
+				// Also, in the case of the tx aborting, we need to track gas consumed via
+				// the instantiated gas meter in the AnteHandler, so we update the context
+				// prior to returning.
+				ctx = newCtx.WithMultiStore(ms)
 			}
-			return gInfo, nil, nil, err
+
+			events := ctx.EventManager().Events()
+
+			// GasMeter expected to be set in AnteHandler
+			gasWanted = ctx.GasMeter().Limit()
+
+			if err != nil {
+				if mode == execModeReCheck {
+					// if the ante handler fails on recheck, we want to remove the tx from the mempool
+					if mempoolErr := app.mempool.Remove(tx); mempoolErr != nil {
+						return ctx, errors.Join(err, mempoolErr)
+					}
+				}
+				return ctx, err
+			}
+
+			msCache.Write()
+			anteEvents = events.ToABCIEvents()
 		}
 
-		msCache.Write()
-		anteEvents = events.ToABCIEvents()
+		switch mode {
+		case execModeCheck:
+			err = app.mempool.Insert(ctx, tx)
+			if err != nil {
+				return ctx, err
+			}
+		case execModeFinalize:
+			err = app.mempool.Remove(tx)
+			if err != nil && !errors.Is(err, mempool.ErrTxNotFound) {
+				return ctx,
+					fmt.Errorf("failed to remove tx from mempool: %w", err)
+			}
+		}
+
+		// Create a new Context based off of the existing Context with a MultiStore branch
+		// in case message processing fails. At this point, the MultiStore
+		// is a branch of a branch.
+		runMsgCtx, msCache = app.cacheTxContext(ctx, txBytes)
+
+		prepared = true
+		return runMsgCtx, nil
 	}
-
-	switch mode {
-	case execModeCheck:
-		err = app.mempool.Insert(ctx, tx)
-		if err != nil {
-			return gInfo, nil, anteEvents, err
-		}
-	case execModeFinalize:
-		err = app.mempool.Remove(tx)
-		if err != nil && !errors.Is(err, mempool.ErrTxNotFound) {
-			return gInfo, nil, anteEvents,
-				fmt.Errorf("failed to remove tx from mempool: %w", err)
-		}
-	}
-
-	// Create a new Context based off of the existing Context with a MultiStore branch
-	// in case message processing fails. At this point, the MultiStore
-	// is a branch of a branch.
-	runMsgCtx, msCache := app.cacheTxContext(ctx, txBytes)
-
-	// Attempt to execute all messages and only update state if all messages pass
-	// and we're in DeliverTx. Note, runMsgs will never return a reference to a
-	// Result if any single message fails or does not have a registered Handler.
-	msgsV2, err := tx.GetMsgsV2()
-	if err == nil {
-		result, err = app.runMsgs(runMsgCtx, msgs, msgsV2, mode)
+	_, result, err = app.runMsgs(ctx, tx, mode, runAnte)
+	if !prepared {
+		return gInfo, nil, anteEvents, err
 	}
 
 	// Run optional postHandlers (should run regardless of the execution result).
@@ -1046,26 +1054,29 @@ func (app *BaseApp) runTx(mode execMode, txBytes []byte, tx sdk.Tx) (gInfo sdk.G
 // and DeliverTx. An error is returned if any single message fails or if a
 // Handler does not exist for a given message route. Otherwise, a reference to a
 // Result is returned. The caller must not commit state if an error is returned.
-func (app *BaseApp) runMsgs(ctx sdk.Context, msgs []sdk.Msg, msgsV2 []protov2.Message, mode execMode) (*sdk.Result, error) {
+func (app *BaseApp) runMsgs(ctx sdk.Context, tx sdk.Tx, mode execMode, ante sdk.AnteHandler) (sdk.Context, *sdk.Result, error) {
 	events := sdk.EmptyEvents()
 	var msgResponses []*codectypes.Any
-
-	// NOTE: GasWanted is determined by the AnteHandler and GasUsed by the GasMeter.
-	for i, msg := range msgs {
-		if mode != execModeFinalize && mode != execModeSimulate {
-			break
+	var msgsV2 []protov2.Message
+	prepare := func(ctx sdk.Context, tx sdk.Tx, simulate bool) (sdk.Context, error) {
+		ctx, err := ante(ctx, tx, simulate)
+		if err != nil {
+			return ctx, err
 		}
-
+		msgsV2, err = tx.GetMsgsV2()
+		return ctx, err
+	}
+	dispatch := approval.Dispatch(func(msgCtx sdk.Context, msg sdk.Msg, i int) (*sdk.Result, error) {
 		handler := app.msgServiceRouter.Handler(msg)
 		if handler == nil {
 			return nil, errorsmod.Wrapf(sdkerrors.ErrUnknownRequest, "no message handler found for %T", msg)
 		}
 
 		// [AGORIC] Propagate the message index in the context.
-		msgCtx := ctx.WithValue(TxMsgIdxContextKey, i)
+		msgCtx = msgCtx.WithValue(TxMsgIdxContextKey, i)
 
 		// ADR 031 request type routing
-		msgResult, err := runTxMsg(msgCtx, msg, i, handler)
+		msgResult, err := handler(msgCtx, msg)
 		if err != nil {
 			return nil, errorsmod.Wrapf(err, "failed to execute message; message index: %d", i)
 		}
@@ -1100,18 +1111,20 @@ func (app *BaseApp) runMsgs(ctx sdk.Context, msgs []sdk.Msg, msgsV2 []protov2.Me
 			msgResponses = append(msgResponses, msgResponse)
 		}
 
+		return msgResult, nil
+	})
+	if mode != execModeFinalize && mode != execModeSimulate {
+		dispatch = nil
 	}
-
+	checkedCtx, _, err := approval.RunMsgs(ctx, tx, mode == execModeSimulate, prepare, dispatch)
+	if err != nil {
+		return checkedCtx, nil, err
+	}
 	data, err := makeABCIData(msgResponses)
 	if err != nil {
-		return nil, errorsmod.Wrap(err, "failed to marshal tx data")
+		return checkedCtx, nil, errorsmod.Wrap(err, "failed to marshal tx data")
 	}
-
-	return &sdk.Result{
-		Data:         data,
-		Events:       events.ToABCIEvents(),
-		MsgResponses: msgResponses,
-	}, nil
+	return checkedCtx, &sdk.Result{Data: data, Events: events.ToABCIEvents(), MsgResponses: msgResponses}, nil
 }
 
 // makeABCIData generates the Data field to be sent to ABCI Check/DeliverTx.

@@ -10,7 +10,3 @@ import (
 func ConsumeTxMsgExecution(ctx sdk.Context, msg sdk.Msg) (int, bool) {
 	return approval.ConsumeExecution(ctx, msg)
 }
-
-func runTxMsg(ctx sdk.Context, msg sdk.Msg, index int, handler MsgServiceHandler) (*sdk.Result, error) {
-	return approval.RunMsg(ctx, msg, index, handler)
-}
