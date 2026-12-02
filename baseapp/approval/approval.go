@@ -1,4 +1,6 @@
 // Package approval binds typed ante receipts to message execution scopes.
+// [AGORIC]: Fork-local protocol shared by top-level and nested message loops;
+// receipt issuance and verification are separate capabilities.
 package approval
 
 import (

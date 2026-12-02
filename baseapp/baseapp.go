@@ -25,6 +25,7 @@ import (
 	"cosmossdk.io/store/snapshots"
 	storetypes "cosmossdk.io/store/types"
 
+	// [AGORIC]: Shared receipt-aware execution for BaseApp and nested loops.
 	"github.com/cosmos/cosmos-sdk/baseapp/approval"
 	"github.com/cosmos/cosmos-sdk/baseapp/oe"
 	"github.com/cosmos/cosmos-sdk/codec"
@@ -926,11 +927,12 @@ func (app *BaseApp) runTx(mode execMode, txBytes []byte, tx sdk.Tx) (gInfo sdk.G
 		}
 	}
 
+	// [AGORIC]: Adapt BaseApp's ante/mempool/message preparation to the shared
+	// approval loop. Keep ante commits separate from message commits, and retain
+	// the existing gas, mempool, early-return, and post-handler boundaries.
 	var runMsgCtx sdk.Context
 	var msCache storetypes.CacheMultiStore
 	prepared := false
-	// The shared loop owns the approval scope. This callback retains BaseApp's
-	// separate ante commit, mempool processing, and message store branch.
 	runAnte := func(scopedCtx sdk.Context, tx sdk.Tx, simulate bool) (sdk.Context, error) {
 		ctx = scopedCtx
 		if app.anteHandler != nil {
@@ -1049,6 +1051,10 @@ func (app *BaseApp) runTx(mode execMode, txBytes []byte, tx sdk.Tx) (gInfo sdk.G
 	return gInfo, result, anteEvents, err
 }
 
+// [AGORIC]: runMsgs delegates ante and scoped dispatch to approval.RunMsgs,
+// shared with nested loops. BaseApp still formats events/responses, chooses
+// execution modes, and supplies its own preparation/commit policy.
+//
 // runMsgs iterates through a list of messages and executes them with the provided
 // Context and execution mode. Messages will only be executed during simulation
 // and DeliverTx. An error is returned if any single message fails or if a
@@ -1072,7 +1078,8 @@ func (app *BaseApp) runMsgs(ctx sdk.Context, tx sdk.Tx, mode execMode, ante sdk.
 			return nil, errorsmod.Wrapf(sdkerrors.ErrUnknownRequest, "no message handler found for %T", msg)
 		}
 
-		// [AGORIC] Propagate the message index in the context.
+		// [AGORIC]: Preserve top-level message provenance; nested scope indices
+		// are local and must not overwrite this context value.
 		msgCtx = msgCtx.WithValue(TxMsgIdxContextKey, i)
 
 		// ADR 031 request type routing
@@ -1116,6 +1123,8 @@ func (app *BaseApp) runMsgs(ctx sdk.Context, tx sdk.Tx, mode execMode, ante sdk.
 	if mode != execModeFinalize && mode != execModeSimulate {
 		dispatch = nil
 	}
+	// [AGORIC]: A nil dispatch keeps CheckTx/ReCheckTx ante-only; the shared
+	// helper owns approval creation, message execution scopes, and revocation.
 	checkedCtx, _, err := approval.RunMsgs(ctx, tx, mode == execModeSimulate, prepare, dispatch)
 	if err != nil {
 		return checkedCtx, nil, err

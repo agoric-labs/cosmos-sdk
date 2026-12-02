@@ -16,6 +16,7 @@ import (
 	storetypes "cosmossdk.io/store/types"
 
 	"github.com/cosmos/cosmos-sdk/baseapp"
+	// [AGORIC]: Use the same approval lifecycle as top-level BaseApp execution.
 	"github.com/cosmos/cosmos-sdk/baseapp/approval"
 	"github.com/cosmos/cosmos-sdk/codec"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
@@ -36,7 +37,9 @@ type Keeper struct {
 	router       baseapp.MessageRouter
 	authKeeper   authz.AccountKeeper
 	bankKeeper   authz.BankKeeper
-	anteHandler  sdk.AnteHandler
+	// [AGORIC]: Optional message-admission authority, configured before module
+	// registration. Authz keeps responsibility for grant authentication.
+	anteHandler sdk.AnteHandler
 }
 
 // NewKeeper constructs a message authorization Keeper
@@ -109,6 +112,7 @@ func (k Keeper) DispatchActions(ctx context.Context, grantee sdk.AccAddress, msg
 	now := sdkCtx.BlockTime()
 
 	for i, msg := range msgs {
+		// [AGORIC]: Retain the v2 view for the narrow message-only ante adapter.
 		signers, msgV2, err := k.cdc.GetMsgV1Signers(msg)
 		if err != nil {
 			return nil, err
@@ -125,6 +129,8 @@ func (k Keeper) DispatchActions(ctx context.Context, grantee sdk.AccAddress, msg
 		if !bytes.Equal(granter, grantee) {
 			skey := grantStoreKey(grantee, granter, sdk.MsgTypeURL(msg))
 
+			// [AGORIC]: Read grants using context capabilities carried forward from
+			// prior admitted constituents, preserving inter-message dependencies.
 			grant, found := k.getGrant(sdkCtx, skey)
 			if !found {
 				return nil, errorsmod.Wrapf(authz.ErrNoAuthorizationFound,
@@ -145,6 +151,8 @@ func (k Keeper) DispatchActions(ctx context.Context, grantee sdk.AccAddress, msg
 				return nil, err
 			}
 
+			// [AGORIC]: Apply grant consumption/updates on that same current context
+			// before allowing the constituent to enter its admission checks.
 			if resp.Delete {
 				err = k.DeleteGrant(sdkCtx, grantee, granter, sdk.MsgTypeURL(msg))
 			} else if resp.Updated != nil {
@@ -164,7 +172,7 @@ func (k Keeper) DispatchActions(ctx context.Context, grantee sdk.AccAddress, msg
 			return nil, sdkerrors.ErrUnknownRequest.Wrapf("unrecognized message route: %s", sdk.MsgTypeURL(msg))
 		}
 
-		// Preserve grant-before-admission ordering and inter-message grant
+		// [AGORIC]: Preserve grant-before-admission ordering and inter-message grant
 		// dependencies. Each authorized constituent gets fresh admission;
 		// inherited outer budgets remain shared across these scopes.
 		checkedCtx, msgResults, err := approval.RunMsgs(sdkCtx, messageTx{msg: msg, msgV2: msgV2},
@@ -175,6 +183,8 @@ func (k Keeper) DispatchActions(ctx context.Context, grantee sdk.AccAddress, msg
 			return nil, errorsmod.Wrapf(err, "failed to execute message; message %v", msg)
 		}
 
+		// [AGORIC]: Carry shared outer budgets and ante context changes across
+		// constituent scopes; retain the outer authz event index below.
 		sdkCtx = checkedCtx
 		msgResp := msgResults[0]
 		results[i] = msgResp.Data

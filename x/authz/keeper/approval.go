@@ -6,6 +6,8 @@ import (
 )
 
 // WithAnteHandler supplies message admission checks for authorized executions.
+// [AGORIC]: Supply the application's shared receipt-issuing admission decorators
+// to MsgExec without delegating top-level transaction authentication to it.
 // The handler must not repeat top-level signature, sequence, or fee processing.
 // Configure the keeper before copies are supplied to module registration.
 func (k Keeper) WithAnteHandler(handler sdk.AnteHandler) Keeper {
@@ -13,7 +15,7 @@ func (k Keeper) WithAnteHandler(handler sdk.AnteHandler) Keeper {
 	return k
 }
 
-// messageTx exposes the constituent message without impersonating a signed or
+// [AGORIC]: messageTx exposes the constituent message without impersonating a signed or
 // fee-bearing transaction. Signer extraction already supplied its v2 view.
 type messageTx struct {
 	msg   sdk.Msg

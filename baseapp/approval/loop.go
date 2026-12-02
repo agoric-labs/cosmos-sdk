@@ -6,7 +6,8 @@ import sdk "github.com/cosmos/cosmos-sdk/types"
 type Dispatch func(sdk.Context, sdk.Msg, int) (*sdk.Result, error)
 
 // RunMsgs runs ante in a fresh approval scope, then dispatches each occurrence
-// in the returned context. A nil dispatch performs ante only (e.g. CheckTx).
+// in the returned context.
+// [AGORIC]: Shared lifecycle for BaseApp and authenticated nested loops. A nil dispatch performs ante only (e.g. CheckTx).
 // All unused approvals expire when the loop returns or panics.
 // Store branches, committing ante separately from messages, gas, authentication,
 // result/event aggregation, and error presentation remain the caller's policy.
