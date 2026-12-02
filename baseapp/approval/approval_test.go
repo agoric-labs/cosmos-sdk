@@ -150,3 +150,28 @@ func TestScopeLifetime(t *testing.T) {
 		})
 	}
 }
+
+func TestPendingChildApprovalExpiresWithParentDispatch(t *testing.T) {
+	issuer, verifier := approval.NewReceiptType()
+	msg := &baseapptestutil.MsgCounter{}
+	ante := approval.DecorateAnteHandler(func(ctx sdk.Context, tx sdk.Tx, _ bool) (sdk.Context, error) {
+		for i, msg := range tx.GetMsgs() {
+			require.True(t, issuer.Issue(ctx, msg, i))
+		}
+		return ctx, nil
+	})
+	parent, err := ante(sdk.Context{}.WithContext(context.Background()), makeTx(t, msg), false)
+	require.NoError(t, err)
+	var pendingChild sdk.Context
+	_, err = approval.RunMsg(parent, msg, 0, func(ctx sdk.Context, _ sdk.Msg) (*sdk.Result, error) {
+		var err error
+		pendingChild, err = ante(ctx, makeTx(t, msg), false)
+		return &sdk.Result{}, err
+	})
+	require.NoError(t, err)
+	_, err = approval.RunMsg(pendingChild, msg, 0, func(ctx sdk.Context, _ sdk.Msg) (*sdk.Result, error) {
+		require.False(t, approval.Require(ctx, msg, verifier), "a pending child must not outlive its parent dispatch")
+		return &sdk.Result{}, nil
+	})
+	require.NoError(t, err)
+}
