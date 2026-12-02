@@ -75,3 +75,43 @@ func TestRunMsgsStopsOnFailuresAndSupportsAnteOnly(t *testing.T) {
 		})
 	}
 }
+
+func TestRunMsgsClosesUnusedApprovals(t *testing.T) {
+	issuer, verifier := approval.NewReceiptType()
+	msg := &baseapptestutil.MsgCounter{}
+	tx := makeTx(t, msg, msg)
+	for _, phase := range []string{"ante-only", "dispatch-error", "dispatch-panic"} {
+		t.Run(phase, func(t *testing.T) {
+			var retained sdk.Context
+			ante := func(ctx sdk.Context, tx sdk.Tx, _ bool) (sdk.Context, error) {
+				retained = ctx
+				for index, msg := range tx.GetMsgs() {
+					require.True(t, issuer.Issue(ctx, msg, index))
+				}
+				return ctx, nil
+			}
+			var dispatch approval.Dispatch
+			if phase != "ante-only" {
+				dispatch = func(sdk.Context, sdk.Msg, int) (*sdk.Result, error) {
+					if phase == "dispatch-panic" {
+						panic("dispatch failed")
+					}
+					return nil, errors.New("dispatch failed")
+				}
+			}
+			run := func() {
+				_, _, _ = approval.RunMsgs(sdk.Context{}.WithContext(context.Background()), tx, false, ante, dispatch)
+			}
+			if phase == "dispatch-panic" {
+				require.Panics(t, run)
+			} else {
+				run()
+			}
+			_, err := approval.RunMsg(retained, msg, 1, func(ctx sdk.Context, req sdk.Msg) (*sdk.Result, error) {
+				require.False(t, approval.Require(ctx, req, verifier), "unused approvals must expire with the whole loop")
+				return &sdk.Result{}, nil
+			})
+			require.NoError(t, err)
+		})
+	}
+}
