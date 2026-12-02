@@ -10,9 +10,38 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cosmos/cosmos-sdk/baseapp"
+	"github.com/cosmos/cosmos-sdk/baseapp/approval"
 	baseapptestutil "github.com/cosmos/cosmos-sdk/baseapp/testutil"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
+
+func TestBaseAppRunsAnteInApprovalScope(t *testing.T) {
+	issuer, verifier := approval.NewReceiptType()
+	anteCalls, handled := 0, 0
+	suite := NewBaseAppSuite(t, func(app *baseapp.BaseApp) {
+		app.SetAnteHandler(func(ctx sdk.Context, tx sdk.Tx, _ bool) (sdk.Context, error) {
+			anteCalls++
+			for index, msg := range tx.GetMsgs() {
+				require.True(t, issuer.Issue(ctx, msg, index), "BaseApp must establish the approval scope before ante")
+			}
+			return ctx, nil
+		})
+	})
+	baseapptestutil.RegisterCounterServer(suite.baseApp.MsgServiceRouter(), mockCounterServer{incrementCounterFn: func(goCtx context.Context, msg *baseapptestutil.MsgCounter) (*baseapptestutil.MsgCreateCounterResponse, error) {
+		require.True(t, approval.Require(sdk.UnwrapSDKContext(goCtx), msg, verifier))
+		handled++
+		return &baseapptestutil.MsgCreateCounterResponse{}, nil
+	}})
+	_, err := suite.baseApp.InitChain(&abci.RequestInitChain{ConsensusParams: &cmtproto.ConsensusParams{}})
+	require.NoError(t, err)
+	tx := newTxCounter(t, suite.txConfig, 0, 0)
+	bz, err := suite.txConfig.TxEncoder()(tx)
+	require.NoError(t, err)
+	_, _, err = suite.baseApp.Simulate(bz)
+	require.NoError(t, err)
+	require.Equal(t, 1, anteCalls)
+	require.Equal(t, 1, handled)
+}
 
 func TestTxMsgExecutionScope(t *testing.T) {
 	for _, simulate := range []bool{false, true} {
