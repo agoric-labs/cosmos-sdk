@@ -1,0 +1,74 @@
+package baseapp_test
+
+import (
+	"context"
+	"testing"
+
+	abci "github.com/cometbft/cometbft/abci/types"
+	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
+	"github.com/stretchr/testify/require"
+
+	"github.com/cosmos/cosmos-sdk/baseapp"
+	baseapptestutil "github.com/cosmos/cosmos-sdk/baseapp/testutil"
+	sdk "github.com/cosmos/cosmos-sdk/types"
+)
+
+func TestTxMsgExecutionScope(t *testing.T) {
+	for _, simulate := range []bool{false, true} {
+		t.Run(map[bool]string{false: "finalize", true: "simulate"}[simulate], func(t *testing.T) {
+			var retained []sdk.Context
+			var requests []*baseapptestutil.MsgCounter
+			ante := func(ctx sdk.Context, tx sdk.Tx, _ bool) (sdk.Context, error) {
+				for _, msg := range tx.GetMsgs() {
+					_, ok := baseapp.ConsumeTxMsgExecution(ctx, msg)
+					require.False(t, ok, "ante must not have an execution scope")
+				}
+				return ctx, nil
+			}
+			suite := NewBaseAppSuite(t, func(app *baseapp.BaseApp) { app.SetAnteHandler(ante) })
+			calls := 0
+			server := mockCounterServer{incrementCounterFn: func(goCtx context.Context, msg *baseapptestutil.MsgCounter) (*baseapptestutil.MsgCreateCounterResponse, error) {
+				ctx := sdk.UnwrapSDKContext(goCtx)
+				copy := *msg
+				_, ok := baseapp.ConsumeTxMsgExecution(ctx, &copy)
+				require.False(t, ok, "identical contents must not confer execution authority")
+				index, ok := baseapp.ConsumeTxMsgExecution(ctx, msg)
+				require.True(t, ok, "BaseApp must provide the exact request an execution scope")
+				require.Equal(t, calls, index)
+				_, ok = baseapp.ConsumeTxMsgExecution(ctx, msg)
+				require.False(t, ok, "a scope must be single use")
+				retained = append(retained, ctx)
+				requests = append(requests, msg)
+				calls++
+				return &baseapptestutil.MsgCreateCounterResponse{}, nil
+			}}
+			baseapptestutil.RegisterCounterServer(suite.baseApp.MsgServiceRouter(), server)
+			_, err := suite.baseApp.InitChain(&abci.RequestInitChain{ConsensusParams: &cmtproto.ConsensusParams{}})
+			require.NoError(t, err)
+			builder := suite.txConfig.NewTxBuilder()
+			msg := &baseapptestutil.MsgCounter{Signer: sdk.AccAddress([]byte("execution-scope-test")).String()}
+			require.NoError(t, builder.SetMsgs(msg, msg))
+			setTxSignature(t, builder, 0)
+			bz, err := suite.txConfig.TxEncoder()(builder.GetTx())
+			require.NoError(t, err)
+			for attempt := range 2 {
+				calls = 0
+				if simulate {
+					_, _, err = suite.baseApp.Simulate(bz)
+				} else {
+					var result *abci.ResponseFinalizeBlock
+					result, err = suite.baseApp.FinalizeBlock(&abci.RequestFinalizeBlock{Height: int64(attempt + 1), Txs: [][]byte{bz}})
+					require.NoError(t, err)
+					require.Zero(t, result.TxResults[0].Code, result.TxResults[0].Log)
+					_, err = suite.baseApp.Commit()
+				}
+				require.NoError(t, err)
+				require.Equal(t, 2, calls)
+				for i, ctx := range retained {
+					_, ok := baseapp.ConsumeTxMsgExecution(ctx, requests[i])
+					require.False(t, ok, "retained contexts must not retain authority")
+				}
+			}
+		})
+	}
+}
