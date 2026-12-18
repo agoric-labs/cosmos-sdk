@@ -10,7 +10,7 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
-func TestBeach32ifPbKey(t *testing.T) {
+func TestBech32ifPbKey(t *testing.T) {
 	require := require.New(t)
 	path := hd.NewFundraiserParams(0, sdk.CoinType, 0)
 	key, err := hd.Secp256k1.Derive()(testdata.TestMnemonic, "", path.String())
