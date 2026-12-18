@@ -174,8 +174,13 @@ func (k Keeper) WithdrawDelegationRewards(ctx context.Context, delAddr sdk.AccAd
 		return nil, types.ErrEmptyDelegationDistInfo
 	}
 
-	// withdraw rewards
-	rewards, err := k.withdrawDelegationRewards(ctx, val, del)
+	// determine where rewards for this delegator should go
+	dest, err := k.resolveWithdrawDestinationStrict(ctx, delAddr)
+	if err != nil {
+		return nil, err
+	}
+
+	rewards, err := k.withdrawDelegationRewards(ctx, val, del, dest)
 	if err != nil {
 		return nil, err
 	}
@@ -218,18 +223,14 @@ func (k Keeper) WithdrawValidatorCommission(ctx context.Context, valAddr sdk.Val
 	}
 
 	if !commission.IsZero() {
-		accAddr := sdk.AccAddress(valAddr)
-		withdrawAddr, err := k.GetDelegatorWithdrawAddr(ctx, accAddr)
+		// determine where commission for this validator should go
+		owner := sdk.AccAddress(valAddr)
+		dest, err := k.resolveWithdrawDestinationStrict(ctx, owner)
 		if err != nil {
 			return nil, err
 		}
 
-		err = k.bankKeeper.SendCoinsFromModuleToAccount(ctx, types.ModuleName, withdrawAddr, commission)
-		if err != nil {
-			sdkCtx := sdk.UnwrapSDKContext(ctx)
-			for _, h := range k.hooks {
-				h.AfterDelegationReward(sdkCtx, accAddr, withdrawAddr, commission)
-			}
+		if err := k.sendRewardToAccount(ctx, owner, dest.ResolvedWithdrawAddr, commission); err != nil {
 			return nil, err
 		}
 	}
