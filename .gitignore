@@ -66,5 +66,4 @@ debug_container.log
 /x/genutil/config/priv_validator_key.json
 /x/genutil/data/priv_validator_state.json
 
-sync-fork.sh
-tag-comparison-workspace/
+/refork-workspace/

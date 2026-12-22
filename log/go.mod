@@ -1,6 +1,6 @@
 module cosmossdk.io/log
 
-go 1.24.1
+go 1.25.0
 
 require (
 	github.com/bytedance/sonic v1.15.5
@@ -20,5 +20,5 @@ require (
 	github.com/stretchr/testify v1.11.1 // indirect
 	github.com/twitchyliquid64/golang-asm v0.15.1 // indirect
 	golang.org/x/arch v0.17.0 // indirect
-	golang.org/x/sys v0.35.0 // indirect
+	golang.org/x/sys v0.47.0 // indirect
 )
