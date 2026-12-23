@@ -2,6 +2,8 @@ package cmd_test
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -11,18 +13,25 @@ import (
 
 	"github.com/cosmos/cosmos-sdk/client/flags"
 	svrcmd "github.com/cosmos/cosmos-sdk/server/cmd"
-	"github.com/cosmos/cosmos-sdk/x/genutil/client/cli"
+	"github.com/cosmos/cosmos-sdk/testutil/simapphome"
 )
 
 func TestInitCmd(t *testing.T) {
+	checkoutHome, err := simapphome.InTest()
+	require.NoError(t, err)
+	require.NotEmpty(t, checkoutHome)
+	home, err := os.MkdirTemp(checkoutHome, "init-cmd-")
+	require.NoError(t, err)
+
 	rootCmd := cmd.NewRootCmd()
 	rootCmd.SetArgs([]string{
-		"init",        // Test the init cmd
-		"simapp-test", // Moniker
-		fmt.Sprintf("--%s=%s", cli.FlagOverwrite, "true"), // Overwrite genesis.json, in case it already exists
+		"init",
+		"simapp-test",
+		"--" + flags.FlagHome, home,
 	})
 
 	require.NoError(t, svrcmd.Execute(rootCmd, "", simapp.DefaultNodeHome))
+	require.FileExists(t, filepath.Join(home, "config", "genesis.json"))
 }
 
 func TestHomeFlagRegistration(t *testing.T) {
