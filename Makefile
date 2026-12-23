@@ -392,20 +392,22 @@ benchmark:
 ###############################################################################
 
 golangci_version=v2.6.1
+# The pinned linter reads Go 1.25 export data. Use that toolchain for lint only.
+lint_go_toolchain ?= go1.25.14
 
 lint-install:
 	@echo "--> Installing golangci-lint $(golangci_version)"
-	@go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(golangci_version)
+	@GOTOOLCHAIN=$(lint_go_toolchain) go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(golangci_version)
 
 lint:
 	@echo "--> Running linter on all files"
 	$(MAKE) lint-install
-	@./scripts/go-lint-all.bash --timeout=15m
+	@GOTOOLCHAIN=$(lint_go_toolchain) ./scripts/go-lint-all.bash --timeout=15m
 
 lint-fix:
 	@echo "--> Running linter"
 	$(MAKE) lint-install
-	@./scripts/go-lint-all.bash --fix
+	@GOTOOLCHAIN=$(lint_go_toolchain) ./scripts/go-lint-all.bash --fix
 
 .PHONY: lint lint-fix
 
