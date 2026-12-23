@@ -2553,6 +2553,8 @@ github.com/agoric-labs/cometbft v0.38.21-alpha.agoric.1 h1:cnpDSlXcro3Y3y2rsKPXS
 github.com/agoric-labs/cometbft v0.38.21-alpha.agoric.1/go.mod h1:HSk1jGTkkQSsDMGDTtW9g7TLQjhDRPXVyFWbD+i0Q5I=
 github.com/agoric-labs/cometbft v0.38.27-alpha.agoric.0 h1:1EGyZdevvtM4Ai8T+CsjB3EBp9giNIaoUW0IunNvxsA=
 github.com/agoric-labs/cometbft v0.38.27-alpha.agoric.0/go.mod h1:g3iob2O3v94IjnbyWnr4o95XX7Tw6Pzvs5Rdw2i1kJ8=
+github.com/agoric-labs/cometbft v0.38.27-alpha.agoric.1 h1:gTVSCN2QYvUm65ZqZ2KGKB7uWLwGHjvuYY2THUVQOYk=
+github.com/agoric-labs/cometbft v0.38.27-alpha.agoric.1/go.mod h1:lV/fYyLpmnB+xWDxJ7Kn55JmqymQ6LhcPrZ4L7u+MEc=
 github.com/ajg/form v1.5.1 h1:t9c7v8JUKu/XxOGBU0yjNpaMloxGEJhUkqFRq0ibGeU=
 github.com/ajg/form v1.5.1/go.mod h1:uL1WgH+h2mgNtvBq0339dVnzXdBETtL2LeUXaIv25UY=
 github.com/ajstarks/deck v0.0.0-20200831202436-30c9fc6549a9 h1:7kQgkwGRoLzC9K0oyXdJo7nve/bynv/KwUsxbiTlzAM=

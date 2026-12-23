@@ -43,4 +43,4 @@ replace (
 	cosmossdk.io/staking => ./x/staking
 )
 
-replace github.com/cometbft/cometbft => github.com/agoric-labs/cometbft v0.38.27-alpha.agoric.0
+replace github.com/cometbft/cometbft => github.com/agoric-labs/cometbft v0.38.27-alpha.agoric.1
