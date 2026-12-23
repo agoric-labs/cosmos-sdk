@@ -15,7 +15,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  channel:
+    if: github.ref_type == 'branch'
+    runs-on: depot-ubuntu-22.04-4
+    timeout-minutes: 5
+    outputs:
+      channel: ${{ steps.channel.outputs.channel }}
+      is_main: ${{ steps.channel.outputs.is_main }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Determine channel
+        id: channel
+        run: bash .github/nightlies/determine-channel.sh --skip-unsupported
+
   build:
+    needs: channel
+    if: needs.channel.outputs.channel != ''
     timeout-minutes: 15
     runs-on: depot-ubuntu-22.04-4
     strategy:
@@ -65,7 +80,7 @@ jobs:
 
   publish:
     timeout-minutes: 15
-    needs: build
+    needs: [channel, build]
     runs-on: depot-ubuntu-22.04-4
     environment:
       name: github-pages
@@ -84,10 +99,6 @@ jobs:
 
       - name: Prepare scripts
         run: chmod +x .github/nightlies/*.sh
-
-      - name: Determine channel
-        id: channel
-        run: .github/nightlies/determine-channel.sh
 
       - name: Download artifacts
         uses: actions/download-artifact@v4
@@ -136,8 +147,8 @@ jobs:
       - name: Build site
         run: |
           .github/nightlies/build-site.sh \
-            "${{ steps.channel.outputs.channel }}" \
-            "${{ steps.channel.outputs.is_main }}"
+            "${{ needs.channel.outputs.channel }}" \
+            "${{ needs.channel.outputs.is_main }}"
 
       - uses: actions/configure-pages@v5
 
