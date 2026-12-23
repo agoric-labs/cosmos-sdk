@@ -43,7 +43,4 @@ replace (
 	cosmossdk.io/staking => ./x/staking
 )
 
-// Override the older gRPC replacement in the depinject workspace module.
-replace google.golang.org/grpc => google.golang.org/grpc v1.83.2
-
 replace github.com/cometbft/cometbft => github.com/agoric-labs/cometbft v0.38.27-alpha.agoric.0
