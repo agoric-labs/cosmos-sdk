@@ -10,15 +10,7 @@ import (
 var DefaultNodeHome = defaultNodeHome()
 
 func defaultNodeHome() string {
-	home, err := simapphome.InTest()
-	if err != nil {
-		panic(err)
-	}
-	if home != "" {
-		return home
-	}
-
-	home, err = clienthelpers.GetNodeHomeDirectory(".simapp")
+	home, err := clienthelpers.GetNodeHomeDirectoryWithFallback(".simapp", simapphome.InTest)
 	if err != nil {
 		panic(err)
 	}

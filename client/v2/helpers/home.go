@@ -10,11 +10,16 @@ import (
 // It should match the one used for viper in the CLI.
 var EnvPrefix = ""
 
-// GetNodeHomeDirectory gets the home directory of the node (where the config is located).
-// It parses the home flag if set if the `(PREFIX)_HOME` environment variable if set (and ignores name).
-// When no prefix is set, it reads the `NODE_HOME` environment variable.
-// Otherwise, it returns the default home directory given its name.
+// GetNodeHomeDirectory resolves --home or the CLI home environment variable,
+// then falls back to the named directory under the user's home.
 func GetNodeHomeDirectory(name string) (string, error) {
+	return GetNodeHomeDirectoryWithFallback(name, nil)
+}
+
+// GetNodeHomeDirectoryWithFallback checks explicit home overrides first. If none
+// are set, it calls fallback when provided. An empty fallback path selects the
+// named directory under the user's home.
+func GetNodeHomeDirectoryWithFallback(name string, fallback func() (string, error)) (string, error) {
 	// get the home directory from the flag
 	args := os.Args
 	for i := 0; i < len(args); i++ {
@@ -36,6 +41,13 @@ func GetNodeHomeDirectory(name string) (string, error) {
 	}
 	if homeDir != "" {
 		return filepath.Clean(homeDir), nil
+	}
+
+	if fallback != nil {
+		path, err := fallback()
+		if err != nil || path != "" {
+			return path, err
+		}
 	}
 
 	// get user home directory
