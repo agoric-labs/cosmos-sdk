@@ -63,30 +63,7 @@ import (
 )
 
 // package-wide network lock to only allow one test network at a time
-var (
-	lock     = new(sync.Mutex)
-	portPool = make(chan string, 200)
-)
-
-func init() {
-	closeFns := []func() error{}
-	for range 200 {
-		_, port, closeFn, err := FreeTCPAddr()
-		if err != nil {
-			panic(err)
-		}
-
-		portPool <- port
-		closeFns = append(closeFns, closeFn)
-	}
-
-	for _, closeFn := range closeFns {
-		err := closeFn()
-		if err != nil {
-			panic(err)
-		}
-	}
-}
+var lock sync.Mutex
 
 // AppConstructor defines a function which accepts a network configuration and
 // creates an ABCI Application to provide to CometBFT.
@@ -344,7 +321,7 @@ func NewCLILogger(cmd *cobra.Command) CLILogger {
 }
 
 // New creates a new Network for integration tests or in-process testnets run via the CLI
-func New(l Logger, baseDir string, cfg Config) (*Network, error) {
+func New(l Logger, baseDir string, cfg Config) (_ *Network, err error) {
 	// only one caller/test can create and use a network at a time
 	l.Log("acquiring test network lock")
 	lock.Lock()
@@ -355,6 +332,16 @@ func New(l Logger, baseDir string, cfg Config) (*Network, error) {
 		Validators: make([]*Validator, cfg.NumValidators),
 		Config:     cfg,
 	}
+
+	ports := make(portReservations)
+	defer func() {
+		for address := range ports {
+			ports.release(address)
+		}
+		if err != nil {
+			network.Cleanup()
+		}
+	}()
 
 	l.Logf("preparing test network with chain-id \"%s\"\n", cfg.ChainID)
 
@@ -394,11 +381,11 @@ func New(l Logger, baseDir string, cfg Config) (*Network, error) {
 			if cfg.APIAddress != "" {
 				apiListenAddr = cfg.APIAddress
 			} else {
-				if len(portPool) == 0 {
-					return nil, fmt.Errorf("failed to get port for API server")
+				address, err := ports.reserve("tcp://")
+				if err != nil {
+					return nil, fmt.Errorf("reserve API port: %w", err)
 				}
-				port := <-portPool
-				apiListenAddr = fmt.Sprintf("tcp://0.0.0.0:%s", port)
+				apiListenAddr = address
 			}
 
 			appCfg.API.Address = apiListenAddr
@@ -411,21 +398,21 @@ func New(l Logger, baseDir string, cfg Config) (*Network, error) {
 			if cfg.RPCAddress != "" {
 				cmtCfg.RPC.ListenAddress = cfg.RPCAddress
 			} else {
-				if len(portPool) == 0 {
-					return nil, fmt.Errorf("failed to get port for RPC server")
+				address, err := ports.reserve("tcp://")
+				if err != nil {
+					return nil, fmt.Errorf("reserve RPC port: %w", err)
 				}
-				port := <-portPool
-				cmtCfg.RPC.ListenAddress = fmt.Sprintf("tcp://0.0.0.0:%s", port)
+				cmtCfg.RPC.ListenAddress = address
 			}
 
 			if cfg.GRPCAddress != "" {
 				appCfg.GRPC.Address = cfg.GRPCAddress
 			} else {
-				if len(portPool) == 0 {
-					return nil, fmt.Errorf("failed to get port for GRPC server")
+				address, err := ports.reserve("")
+				if err != nil {
+					return nil, fmt.Errorf("reserve GRPC port: %w", err)
 				}
-				port := <-portPool
-				appCfg.GRPC.Address = fmt.Sprintf("0.0.0.0:%s", port)
+				appCfg.GRPC.Address = address
 			}
 			appCfg.GRPC.Enable = true
 			appCfg.GRPCWeb.Enable = true
@@ -457,18 +444,10 @@ func New(l Logger, baseDir string, cfg Config) (*Network, error) {
 		cmtCfg.Moniker = nodeDirName
 		monikers[i] = nodeDirName
 
-		if len(portPool) == 0 {
-			return nil, fmt.Errorf("failed to get port for Proxy server")
+		p2pAddr, err := ports.reserve("tcp://")
+		if err != nil {
+			return nil, fmt.Errorf("reserve P2P port for %s: %w", nodeDirName, err)
 		}
-		port := <-portPool
-		proxyAddr := fmt.Sprintf("tcp://0.0.0.0:%s", port)
-		cmtCfg.ProxyApp = proxyAddr
-
-		if len(portPool) == 0 {
-			return nil, fmt.Errorf("failed to get port for Proxy server")
-		}
-		port = <-portPool
-		p2pAddr := fmt.Sprintf("tcp://0.0.0.0:%s", port)
 		cmtCfg.P2P.ListenAddress = p2pAddr
 		cmtCfg.P2P.AddrBookStrict = false
 		cmtCfg.P2P.AllowDuplicateIP = true
@@ -615,7 +594,7 @@ func New(l Logger, baseDir string, cfg Config) (*Network, error) {
 		}
 	}
 
-	err := initGenFiles(cfg, genAccounts, genBalances, genFiles)
+	err = initGenFiles(cfg, genAccounts, genBalances, genFiles)
 	if err != nil {
 		return nil, err
 	}
@@ -626,7 +605,7 @@ func New(l Logger, baseDir string, cfg Config) (*Network, error) {
 
 	l.Log("starting test network...")
 	for idx, v := range network.Validators {
-		if err := startInProcess(cfg, v); err != nil {
+		if err := startInProcess(cfg, v, ports); err != nil {
 			return nil, err
 		}
 		l.Log("started validator", idx)
@@ -800,12 +779,16 @@ func (n *Network) Cleanup() {
 	n.Logger.Log("cleaning up test network...")
 
 	for _, v := range n.Validators {
-		// cancel the validator's context which will signal to the gRPC and API
-		// goroutines that they should gracefully exit.
-		v.cancelFn()
+		if v == nil {
+			continue
+		}
 
-		if err := v.errGroup.Wait(); err != nil {
-			n.Logger.Log("unexpected error waiting for validator gRPC and API processes to exit", "err", err)
+		// Signal the gRPC and API servers to shut down if startup reached them.
+		if v.cancelFn != nil {
+			v.cancelFn()
+			if err := v.errGroup.Wait(); err != nil {
+				n.Logger.Log("unexpected error waiting for validator gRPC and API processes to exit", "err", err)
+			}
 		}
 
 		if v.tmNode != nil && v.tmNode.IsRunning() {

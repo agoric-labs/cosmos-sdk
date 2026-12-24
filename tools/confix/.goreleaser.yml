@@ -21,13 +21,13 @@ builds:
       - CGO_ENABLED=0
 
 archives:
-  - name_template: '{{ replace .Version "confix/" "confix-" }}-{{ .Os }}-{{ .Arch }}'
+  - name_template: '{{ replace .Version "tools/confix/" "confix-" }}-{{ .Os }}-{{ .Arch }}'
     format_overrides:
       - goos: windows
         format: zip
 
 checksum:
-  name_template: 'SHA256SUMS-{{ replace .Version "confix/" "confix-" }}.txt'
+  name_template: 'SHA256SUMS-{{ replace .Version "tools/confix/" "confix-" }}.txt'
   algorithm: sha256
 
 changelog:

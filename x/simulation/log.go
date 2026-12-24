@@ -3,9 +3,11 @@ package simulation
 import (
 	"fmt"
 	"os"
-	"path"
+	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/cosmos/cosmos-sdk/testutil/simapphome"
 )
 
 // log writter
@@ -64,10 +66,17 @@ func createLogFile(seed int64) *os.File {
 		prefix = fmt.Sprintf("seed_%10d", seed)
 	}
 	fileName := fmt.Sprintf("%s--%d.log", prefix, time.Now().UnixNano())
-	folderPath := path.Join(os.ExpandEnv("$HOME"), ".simapp", "simulations")
-	filePath := path.Join(folderPath, fileName)
+	home, err := simapphome.InTest()
+	if err != nil {
+		panic(err)
+	}
+	if home == "" {
+		home = filepath.Join(os.ExpandEnv("$HOME"), ".simapp")
+	}
+	folderPath := filepath.Join(home, "simulations")
+	filePath := filepath.Join(folderPath, fileName)
 
-	err := os.MkdirAll(folderPath, os.ModePerm)
+	err = os.MkdirAll(folderPath, os.ModePerm)
 	if err != nil {
 		panic(err)
 	}

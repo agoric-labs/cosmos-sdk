@@ -17,6 +17,7 @@ export COMMIT := $(shell git log -1 --format='%H')
 LEDGER_ENABLED ?= true
 BINDIR ?= $(GOPATH)/bin
 BUILDDIR ?= $(CURDIR)/build
+SIM_GENESIS ?= $(CURDIR)/build/.simapp/config/genesis.json
 SIMAPP = ./simapp
 MOCKS_DIR = $(CURDIR)/tests/mocks
 PR_TARGET_REPO = https://github.com/agoric-labs/cosmos-sdk.git
@@ -123,6 +124,12 @@ build-linux-amd64:
 build-linux-arm64:
 	GOOS=linux GOARCH=arm64 LEDGER_ENABLED=false $(MAKE) build
 
+build-darwin-amd64:
+	GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 LEDGER_ENABLED=false $(MAKE) build
+
+build-darwin-arm64:
+	GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 LEDGER_ENABLED=false $(MAKE) build
+
 $(BUILD_TARGETS): go.sum $(BUILDDIR)/
 	cd ${CURRENT_DIR}/simapp && go $@ -mod=readonly $(BUILD_FLAGS) $(BUILD_ARGS) ./...
 
@@ -138,7 +145,7 @@ confix:
 hubl:
 	$(MAKE) -C tools/hubl hubl
 
-.PHONY: build build-linux-amd64 build-linux-arm64 cosmovisor confix
+.PHONY: build build-linux-amd64 build-linux-arm64 build-darwin-amd64 build-darwin-arm64 cosmovisor confix
 
 
 #? mocks: Generate mock file
@@ -285,8 +292,8 @@ test-sim-nondeterminism-streaming:
 
 test-sim-custom-genesis-fast:
 	@echo "Running custom genesis simulation..."
-	@echo "By default, ${HOME}/.simapp/config/genesis.json will be used."
-	@cd ${CURRENT_DIR}/simapp && go test -failfast -mod=readonly -timeout=30m -tags='sims' -run TestFullAppSimulation -Genesis=${HOME}/.simapp/config/genesis.json \
+	@echo "Using genesis file $(SIM_GENESIS)."
+	@cd ${CURRENT_DIR}/simapp && go test -failfast -mod=readonly -timeout=30m -tags='sims' -run TestFullAppSimulation -Genesis="$(SIM_GENESIS)" \
 		-NumBlocks=100 -BlockSize=200 -Seed=99 -Period=5 -SigverifyTx=false
 
 test-sim-import-export:
@@ -301,8 +308,8 @@ test-sim-after-import:
 
 test-sim-custom-genesis-multi-seed:
 	@echo "Running multi-seed custom genesis simulation..."
-	@echo "By default, ${HOME}/.simapp/config/genesis.json will be used."
-	@cd ${CURRENT_DIR}/simapp && go test -failfast -mod=readonly -timeout 30m -tags='sims' -run TestFullAppSimulation -Genesis=${HOME}/.simapp/config/genesis.json \
+	@echo "Using genesis file $(SIM_GENESIS)."
+	@cd ${CURRENT_DIR}/simapp && go test -failfast -mod=readonly -timeout 30m -tags='sims' -run TestFullAppSimulation -Genesis="$(SIM_GENESIS)" \
 		-NumBlocks=400 -Period=5
 
 test-sim-multi-seed-long:
@@ -385,20 +392,22 @@ benchmark:
 ###############################################################################
 
 golangci_version=v2.6.1
+# The pinned linter reads Go 1.25 export data. Use that toolchain for lint only.
+lint_go_toolchain ?= go1.25.14
 
 lint-install:
 	@echo "--> Installing golangci-lint $(golangci_version)"
-	@go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(golangci_version)
+	@GOTOOLCHAIN=$(lint_go_toolchain) go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(golangci_version)
 
 lint:
 	@echo "--> Running linter on all files"
 	$(MAKE) lint-install
-	@./scripts/go-lint-all.bash --timeout=15m
+	@GOTOOLCHAIN=$(lint_go_toolchain) ./scripts/go-lint-all.bash --timeout=15m
 
 lint-fix:
 	@echo "--> Running linter"
 	$(MAKE) lint-install
-	@./scripts/go-lint-all.bash --fix
+	@GOTOOLCHAIN=$(lint_go_toolchain) ./scripts/go-lint-all.bash --fix
 
 .PHONY: lint lint-fix
 

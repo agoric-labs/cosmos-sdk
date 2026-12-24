@@ -361,7 +361,7 @@ func (c CLIWrapper) GetKeyAddr(name string) string {
 	return addr
 }
 
-// GetKeyAddrPrefix returns key address with Beach32 prefix encoding for a key (acc|val|cons)
+// GetKeyAddrPrefix returns key address with Bech32 prefix encoding for a key (acc|val|cons)
 func (c CLIWrapper) GetKeyAddrPrefix(name, prefix string) string {
 	cmd := c.WithKeyringFlags("keys", "show", name, "-a", "--bech="+prefix)
 	out, _ := c.run(cmd)

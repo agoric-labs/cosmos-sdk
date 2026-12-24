@@ -1,7 +1,9 @@
 #! /bin/sh
 # agoric-labs/cosmos-sdk config
-VERSION=v0.53.6-alpha.agoric.0
+# Use -fork.agoric.0 to escape bad ordering of -alpha
+# Next release, use -agoric.0
+VERSION=v0.53.9-fork.agoric.0
 PREFIXES="client/v2.0.0-beta.11-"
 FORK_BRANCH=Agoric
-BASE_REF=v0.50.14
-TARGET_REF=v0.53.6
+BASE_REF=v0.53.6
+TARGET_REF=v0.53.9

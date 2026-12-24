@@ -15,17 +15,17 @@ import (
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 )
 
-// [AGORIC] Valid values for FlagAbciClientType
+// [AGORIC]: Valid values for ABCIClientType
 const (
-	AbciClientTypeCommitting = "committing"
-	AbciClientTypeLocal      = "local"
+	AbciClientTypeLocal         = "Local"
+	AbciClientTypeConnSyncLocal = "ConnSyncLocal"
 )
 
 const (
 	defaultMinGasPrices = ""
 
 	// DefaultABCIClientType defines the default ABCI client type to use with cometbft.
-	DefaultABCIClientType = AbciClientTypeCommitting // [AGORIC]
+	DefaultABCIClientType = AbciClientTypeLocal // [AGORIC]
 
 	// DefaultAPIAddress defines the default address to bind the API server to.
 	DefaultAPIAddress = "tcp://localhost:1317"
@@ -44,6 +44,9 @@ const (
 
 // BaseConfig defines the server's basic configuration
 type BaseConfig struct {
+	// ABCIClientType is the ABCI client type to use with cometbft.
+	ABCIClientType string `mapstructure:"abci-client-type"`
+
 	// The minimum gas prices a validator is willing to accept for processing a
 	// transaction. A transaction's fees must meet the minimum of any denomination
 	// specified in this config (e.g. 0.25token1;0.0001token2).
@@ -251,6 +254,7 @@ func (c *Config) GetMinGasPrices() sdk.DecCoins {
 func DefaultConfig() *Config {
 	return &Config{
 		BaseConfig: BaseConfig{
+			ABCIClientType:      DefaultABCIClientType,
 			MinGasPrices:        defaultMinGasPrices,
 			QueryGasLimit:       0,
 			InterBlockCache:     true,

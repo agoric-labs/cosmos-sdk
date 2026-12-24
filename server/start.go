@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cometbft/cometbft/abci/server"
+	abci "github.com/cometbft/cometbft/abci/types"
 	cmtcmd "github.com/cometbft/cometbft/cmd/cometbft/commands"
 	cmtcfg "github.com/cometbft/cometbft/config"
 	cmtjson "github.com/cometbft/cometbft/libs/json"
@@ -319,7 +320,7 @@ func startInProcess(svrCtx *Context, svrCfg serverconfig.Config, clientCtx clien
 		svrCfg.GRPC.Enable = true
 	} else {
 		svrCtx.Logger.Info("starting node with ABCI CometBFT in-process")
-		tmNode, cleanupFn, err := startCmtNode(ctx, cmtCfg, app, svrCtx)
+		tmNode, cleanupFn, err := startCmtNode(ctx, svrCfg.ABCIClientType, cmtCfg, app, svrCtx)
 		if err != nil {
 			return err
 		}
@@ -360,9 +361,22 @@ func startInProcess(svrCtx *Context, svrCfg serverconfig.Config, clientCtx clien
 	return g.Wait()
 }
 
+func makeClientCreator(clientType string, cmtApp abci.Application) (proxy.ClientCreator, error) {
+	switch clientType {
+	case serverconfig.AbciClientTypeLocal:
+		return proxy.NewLocalClientCreator(cmtApp), nil
+	case serverconfig.AbciClientTypeConnSyncLocal:
+		return proxy.NewConnSyncLocalClientCreator(cmtApp), nil
+	default:
+		return nil, fmt.Errorf("unrecognized ABCIClientType %s", clientType)
+	}
+}
+
 // TODO: Move nodeKey into being created within the function.
+// [AGORIC]: Allow specifying the abciClientType.
 func startCmtNode(
 	ctx context.Context,
+	abciClientType string,
 	cfg *cmtcfg.Config,
 	app types.Application,
 	svrCtx *Context,
@@ -373,12 +387,16 @@ func startCmtNode(
 	}
 
 	cmtApp := NewCometABCIWrapper(app)
+	clientCreator, err := makeClientCreator(abciClientType, cmtApp)
+	if err != nil {
+		return nil, cleanupFn, err
+	}
 	tmNode, err = node.NewNodeWithContext(
 		ctx,
 		cfg,
 		pvm.LoadOrGenFilePV(cfg.PrivValidatorKeyFile(), cfg.PrivValidatorStateFile()),
 		nodeKey,
-		proxy.NewLocalClientCreator(cmtApp),
+		clientCreator,
 		getGenDocProvider(cfg),
 		cmtcfg.DefaultDBProvider,
 		node.DefaultMetricsProvider(cfg.Instrumentation),

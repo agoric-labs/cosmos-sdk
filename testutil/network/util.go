@@ -31,7 +31,7 @@ import (
 	genutiltypes "github.com/cosmos/cosmos-sdk/x/genutil/types"
 )
 
-func startInProcess(cfg Config, val *Validator) error {
+func startInProcess(cfg Config, val *Validator, ports portReservations) error {
 	logger := val.Ctx.Logger
 	cmtCfg := val.Ctx.Config
 	cmtCfg.Instrumentation.Prometheus = false
@@ -72,7 +72,12 @@ func startInProcess(cfg Config, val *Validator) error {
 		return err
 	}
 
+	// CometBFT opens its RPC and P2P listeners in Start.
+	ports.release(cmtCfg.RPC.ListenAddress)
+	ports.release(cmtCfg.P2P.ListenAddress)
 	if err := tmNode.Start(); err != nil {
+		// Start can open RPC listeners before it fails. Stop requires a successful Start.
+		tmNode.OnStop()
 		return err
 	}
 	val.tmNode = tmNode
@@ -107,6 +112,7 @@ func startInProcess(cfg Config, val *Validator) error {
 
 		// Start the gRPC server in a goroutine. Note, the provided ctx will ensure
 		// that the server is gracefully shut down.
+		ports.release(grpcCfg.Address)
 		val.errGroup.Go(func() error {
 			return servergrpc.StartGRPCServer(ctx, grpcLogger, grpcCfg, grpcSrv)
 		})
@@ -118,6 +124,7 @@ func startInProcess(cfg Config, val *Validator) error {
 		apiSrv := api.New(val.ClientCtx, logger.With(log.ModuleKey, "api-server"), val.grpc)
 		app.RegisterAPIRoutes(apiSrv, val.AppConfig.API)
 
+		ports.release(val.AppConfig.API.Address)
 		val.errGroup.Go(func() error {
 			return apiSrv.Start(ctx, *val.AppConfig)
 		})
@@ -218,6 +225,26 @@ func writeFile(name, dir string, contents []byte) error {
 	}
 
 	return nil
+}
+
+// portReservations holds OS-assigned ports while the network prepares its genesis.
+type portReservations map[string]net.Listener
+
+func (ports portReservations) reserve(prefix string) (string, error) {
+	listener, err := net.Listen("tcp4", "0.0.0.0:0") //nolint:gosec // Reserve the same bind address as the test service.
+	if err != nil {
+		return "", err
+	}
+	address := prefix + listener.Addr().String()
+	ports[address] = listener
+	return address, nil
+}
+
+func (ports portReservations) release(address string) {
+	if listener, ok := ports[address]; ok {
+		_ = listener.Close()
+		delete(ports, address)
+	}
 }
 
 // Get a free address for a test CometBFT server

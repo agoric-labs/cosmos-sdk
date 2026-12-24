@@ -16,6 +16,10 @@ const DefaultConfigTemplate = `# This is a TOML config file.
 ###                           Base Configuration                            ###
 ###############################################################################
 
+# [AGORIC]: What kind of connection regimen for the ABCI client.
+# Currently one of: "Local", or "ConnSyncLocal".
+abci-client-type = "{{ .BaseConfig.ABCIClientType }}"
+
 # The minimum gas prices a validator is willing to accept for processing a
 # transaction. A transaction's fees must meet the minimum of any denomination
 # specified in this config (e.g. 0.25token1,0.0001token2).
