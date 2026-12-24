@@ -10,10 +10,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.ref }}-simd-nightlies
-  cancel-in-progress: true
-
 jobs:
   channel:
     if: github.ref_type == 'branch'
@@ -30,6 +26,9 @@ jobs:
 
   build:
     needs: channel
+    concurrency:
+      group: ci-${{ github.ref }}-simd-nightlies-${{ matrix.goos }}-${{ matrix.goarch }}
+      cancel-in-progress: true
     if: needs.channel.outputs.channel != ''
     timeout-minutes: 15
     runs-on: depot-ubuntu-22.04-4
@@ -69,7 +68,7 @@ jobs:
           cp build/simd "dist/$bin"
           chmod +x "dist/$bin"
           tar -C dist -czf "dist/$bin.tar.gz" "$bin"
-          sha256sum "dist/$bin.tar.gz" > "dist/$bin.tar.gz.sha256"
+          (cd dist && sha256sum "$bin.tar.gz") > "dist/$bin.tar.gz.sha256"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -80,6 +79,9 @@ jobs:
 
   publish:
     timeout-minutes: 15
+    concurrency:
+      group: simd-nightlies-publish
+      queue: max
     needs: [channel, build]
     runs-on: depot-ubuntu-22.04-4
     environment:
